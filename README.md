@@ -1,4 +1,4 @@
-# Student Registration System — CI/CD with GitHub Actions, Docker, Amazon ECR and EC2
+# Student Registration System - CI/CD with GitHub Actions, Docker, Amazon ECR and EC2
 
 A Python Flask + MongoDB Atlas student registration application, deployed
 automatically with a GitHub Actions CI/CD pipeline. Every push to `main`
