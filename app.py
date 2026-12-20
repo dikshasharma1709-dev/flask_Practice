@@ -1,4 +1,4 @@
-from flask import Flask, render_template, request, redirect, url_for
+from flask import Flask, render_template, request, redirect, url_for, jsonify
 from flask_pymongo import PyMongo
 from bson.objectid import ObjectId
 from dotenv import load_dotenv
@@ -59,7 +59,17 @@ def delete_student(student_id):
     mongo.db.students.delete_one({"_id": ObjectId(student_id)})
     return redirect(url_for('index'))
 
-if __name__ == '__main__':
-    app.run(host="0.0.0.0", debug=True, port=5000)
+@app.route("/health", methods=["GET"])
+def health():
+    try:
+        mongo.cx.admin.command("ping")
+        return jsonify(status="ok", database="connected"), 200
+    except Exception:
+        return jsonify(status="error", database="unavailable"), 503
+
+
+if __name__ == "__main__":
+    debug = os.getenv("FLASK_DEBUG", "false").lower() == "true"
+    app.run(host="0.0.0.0", port=5000, debug=debug)
 
 
