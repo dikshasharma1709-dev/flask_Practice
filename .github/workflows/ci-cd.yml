@@ -1,0 +1,173 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-deploy:
+    name: Test, build, push to ECR and deploy to EC2
+    runs-on: ubuntu-latest
+
+    env:
+      AWS_REGION: ${{ secrets.AWS_REGION }}
+      ECR_REPOSITORY: ${{ secrets.ECR_REPOSITORY }}
+      IMAGE_TAG: ${{ github.sha }}
+
+    steps:
+      - name: Checkout code
+        id: checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        id: setup_python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        id: install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run tests
+        id: test
+        env:
+          # Dummy values only: the tests use a fake in-memory MongoDB,
+          # but app.py needs a valid-looking URI when it is imported.
+          MONGO_URI: mongodb://localhost:27017/student_db
+          SECRET_KEY: test-only-secret
+        run: pytest -q
+
+      - name: Configure AWS credentials
+        id: aws_credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        id: ecr_login
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build Docker image
+        id: build
+        env:
+          ECR_REGISTRY: ${{ steps.ecr_login.outputs.registry }}
+        run: |
+          docker build -t "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" .
+
+      - name: Push Docker image to ECR
+        id: push
+        env:
+          ECR_REGISTRY: ${{ steps.ecr_login.outputs.registry }}
+        run: |
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+
+      - name: Deploy to EC2 over SSH
+        id: deploy
+        uses: appleboy/ssh-action@v1
+        env:
+          IMAGE: ${{ steps.ecr_login.outputs.registry }}/${{ secrets.ECR_REPOSITORY }}:${{ github.sha }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          MONGO_URI: ${{ secrets.MONGO_URI }}
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          envs: IMAGE,AWS_REGION,MONGO_URI,SECRET_KEY
+          script: |
+            set -e
+            REGISTRY="$(echo "$IMAGE" | cut -d/ -f1)"
+            aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$REGISTRY"
+            docker pull "$IMAGE"
+            docker stop flask-practice || true
+            docker rm flask-practice || true
+            docker run -d \
+              --name flask-practice \
+              --restart unless-stopped \
+              -p 5000:5000 \
+              -e MONGO_URI="$MONGO_URI" \
+              -e SECRET_KEY="$SECRET_KEY" \
+              -e FLASK_DEBUG=false \
+              "$IMAGE"
+            for i in $(seq 1 30); do
+              if curl -fs http://localhost:5000/health; then
+                echo "Health check passed on EC2"
+                exit 0
+              fi
+              echo "Waiting for /health... attempt $i"
+              sleep 5
+            done
+            echo "Health check failed on EC2"
+            docker logs flask-practice || true
+            exit 1
+
+      - name: Verify deployment health endpoint
+        id: health
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+        run: |
+          for i in $(seq 1 12); do
+            if curl -fs "http://$EC2_HOST:5000/health"; then
+              echo "Public health check passed"
+              exit 0
+            fi
+            echo "Waiting for public /health... attempt $i"
+            sleep 5
+          done
+          echo "Public health check failed"
+          exit 1
+
+      - name: Send success email
+        if: success()
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: smtp-relay.brevo.com
+          server_port: 587
+          secure: false
+          username: ${{ secrets.SMTP_USERNAME }}
+          password: ${{ secrets.SMTP_PASSWORD }}
+          subject: "✅ SUCCESS: CI/CD pipeline deployed flask_Practice"
+          to: ${{ secrets.EMAIL_TO }}
+          from: GitHub Actions <${{ secrets.EMAIL_FROM }}>
+          body: |
+            ✅ CI/CD pipeline succeeded and the application was deployed.
+
+            Repository: ${{ github.repository }}
+            Branch: ${{ github.ref_name }}
+            Commit SHA: ${{ github.sha }}
+            Docker image pushed to ECR: ${{ steps.ecr_login.outputs.registry }}/${{ secrets.ECR_REPOSITORY }}:${{ github.sha }}
+            EC2 target updated: ${{ secrets.EC2_HOST }}
+            Health check: http://${{ secrets.EC2_HOST }}:5000/health
+            Pipeline run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+      - name: Send failure email
+        if: failure()
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: smtp-relay.brevo.com
+          server_port: 587
+          secure: false
+          username: ${{ secrets.SMTP_USERNAME }}
+          password: ${{ secrets.SMTP_PASSWORD }}
+          subject: "❌ FAILURE: CI/CD pipeline failed for flask_Practice"
+          to: ${{ secrets.EMAIL_TO }}
+          from: GitHub Actions <${{ secrets.EMAIL_FROM }}>
+          body: |
+            ❌ CI/CD pipeline failed. Deployment did not complete successfully.
+
+            Failed stage: ${{ steps.checkout.outcome == 'failure' && 'Checkout' || steps.setup_python.outcome == 'failure' && 'Set up Python' || steps.install.outcome == 'failure' && 'Install dependencies' || steps.test.outcome == 'failure' && 'Run tests' || steps.aws_credentials.outcome == 'failure' && 'Configure AWS credentials' || steps.ecr_login.outcome == 'failure' && 'Log in to Amazon ECR' || steps.build.outcome == 'failure' && 'Build Docker image' || steps.push.outcome == 'failure' && 'Push Docker image to ECR' || steps.deploy.outcome == 'failure' && 'Deploy to EC2 over SSH' || steps.health.outcome == 'failure' && 'Verify deployment health endpoint' || 'Unknown stage' }}
+            Repository: ${{ github.repository }}
+            Branch: ${{ github.ref_name }}
+            Commit SHA: ${{ github.sha }}
+            Pipeline run and logs: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
