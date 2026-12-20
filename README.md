@@ -58,18 +58,18 @@ other local files out of the image, so no secrets are baked into it.
 
 Region used: Asia Pacific (Mumbai), `ap-south-1`.
 
-1. **Amazon ECR** — the private repository `flask-practice` holds the
+1. **Amazon ECR** - the private repository `flask-practice` holds the
    Docker images, one per commit SHA.
-2. **EC2 instance** — Amazon Linux 2023 with Docker installed and
+2. **EC2 instance** - Amazon Linux 2023 with Docker installed and
    running, and the AWS CLI available for the ECR login on the host.
    The SSH user is `ec2-user`.
-3. **IAM instance role** — `flask-practice-ec2-ecr-role`, attached to
+3. **IAM instance role** - `flask-practice-ec2-ecr-role`, attached to
    the EC2 instance with permission to pull from ECR
    (`AmazonEC2ContainerRegistryReadOnly`), so the instance can
    authenticate to ECR without stored access keys.
-4. **Security group** — inbound port 5000 for the application and health
+4. **Security group** - inbound port 5000 for the application and health
    check, and port 22 for the SSH deployment from GitHub Actions.
-5. **SSH key pair** — the private key is stored only as a GitHub Secret.
+5. **SSH key pair** - the private key is stored only as a GitHub Secret.
 
 ## GitHub Secrets
 
@@ -103,7 +103,7 @@ to `main`:
 
 1. Checkout the code.
 2. Set up Python 3.12 and install dependencies from `requirements.txt`.
-3. Run pytest. A failure stops the pipeline — nothing is built or deployed.
+3. Run pytest. A failure stops the pipeline - nothing is built or deployed.
 4. Configure AWS credentials from GitHub Secrets and log in to ECR.
 5. Build the Docker image, tagged with the full Git commit SHA.
 6. Push the image to Amazon ECR.
@@ -116,9 +116,9 @@ to `main`:
    the GitHub Actions runner. The pipeline fails if the health check
    does not pass.
 9. Send a customized email:
-   - **Success** — commit SHA, branch, ECR image tag, EC2 target,
+   - **Success** - commit SHA, branch, ECR image tag, EC2 target,
      health-check URL and a link to the pipeline run.
-   - **Failure** — the stage that failed, commit SHA, branch and a link
+   - **Failure** - the stage that failed, commit SHA, branch and a link
      to the pipeline run and logs.
 
 SSH was chosen for deployment because it is simple, transparent in the
